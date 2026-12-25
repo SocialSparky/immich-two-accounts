@@ -64,7 +64,6 @@ class UploadRepository {
     required Completer<void>? cancelToken,
     void Function(int bytes, int totalBytes)? onProgress,
     required String logContext,
-    Map<String, String>? headers,
     Client? httpClient,
   }) async {
     final String savedEndpoint = Store.get(StoreKey.serverEndpoint);
@@ -76,7 +75,6 @@ class UploadRepository {
         abortTrigger: cancelToken?.future,
         onProgress: onProgress,
       );
-      request.headers.addAll(headers ?? const {});
       request.fields.addAll(fields);
       request.files.add(MultipartFile("assetData", file.openRead(), file.lengthSync(), filename: originalFileName));
       return request;

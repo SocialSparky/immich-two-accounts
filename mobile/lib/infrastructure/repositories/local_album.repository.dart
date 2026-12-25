@@ -13,7 +13,6 @@ import 'package:immich_mobile/domain/models/album/local_album.model.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart';
 import 'package:immich_mobile/infrastructure/repositories/local_album.repository.drift.dart';
-import 'package:immich_mobile/infrastructure/repositories/second_account.repository.dart';
 import 'package:immich_mobile/utils/datetime_helpers.dart';
 
 enum SortLocalAlbumsBy { id, backupSelection, isIosSharedAlbum, name, assetCount, newestAsset }
@@ -63,17 +62,6 @@ class LocalAlbumRepository extends DatabaseAccessor<Drift> with $LocalAlbumRepos
   Future<List<LocalAlbum>> getBackupAlbums() async {
     final query = _db.localAlbumEntity.select()
       ..where((row) => row.backupSelection.equalsValue(BackupSelection.selected));
-
-    return query.map((row) => row.toDto()).get();
-  }
-
-  /// Albums that are backed up to the second account
-  Future<List<LocalAlbum>> getSecondAccountAlbums() async {
-    final account = await SecondAccountRepository(_db).get();
-    if (account == null) {
-      return const [];
-    }
-    final query = _db.localAlbumEntity.select()..where((row) => row.id.isIn(account.albumIds));
 
     return query.map((row) => row.toDto()).get();
   }

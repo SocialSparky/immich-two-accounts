@@ -30,6 +30,9 @@ class SettingsRepository extends CachedKeyValueRepository<SettingsKey, AppConfig
     return _instance!;
   }
 
+  /// Forgets the instance, so that a reused isolate can open the settings of another account
+  static void dispose() => _instance = null;
+
   @visibleForTesting
   static Future<void> reset() async {
     final instance = _instance;

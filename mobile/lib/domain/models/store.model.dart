@@ -20,9 +20,6 @@ enum StoreKey<T> {
 
   syncMigrationStatus<String>._(1013),
 
-  // Account that a separate set of albums is backed up to, see SecondAccount
-  secondAccount<String>._(90001),
-
   // Legacy keys that have been migrated to the new metadata store
   legacyBackupRequireCharging<bool>._(7),
   legacyBackupTriggerDelay<int>._(8),

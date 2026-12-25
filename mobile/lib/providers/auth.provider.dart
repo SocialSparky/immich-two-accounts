@@ -9,8 +9,8 @@ import 'package:immich_mobile/domain/services/user.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/models/auth/auth_state.model.dart';
 import 'package:immich_mobile/models/auth/login_response.model.dart';
+import 'package:immich_mobile/providers/account.provider.dart';
 import 'package:immich_mobile/providers/api.provider.dart';
-import 'package:immich_mobile/providers/backup/second_account.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/user.provider.dart';
 import 'package:immich_mobile/services/api.service.dart';
@@ -99,7 +99,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
     try {
       await _secureStorageService.delete(kSecuredPinCode);
       await _widgetService.clearCredentials();
-      await _ref.read(secondAccountServiceProvider).logout();
+
+      await _ref.read(accountServiceProvider).unregister();
 
       await _authService.logout();
       await _ref.read(backgroundUploadServiceProvider).cancel();
@@ -167,6 +168,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
     if (user == null) {
       return false;
     }
+
+    await _ref.read(accountServiceProvider).register(user);
 
     state = state.copyWith(
       userId: user.id,

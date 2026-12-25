@@ -45,18 +45,6 @@ void main() {
         verifyNever(mocks.nativeApi.hashAssets);
       });
 
-      test('hashes the albums of the second account, once when they are shared with the main account', () async {
-        final mainAlbum = LocalAlbumFactory.create();
-        final secondAlbum = LocalAlbumFactory.create();
-        when(mocks.localAlbum.getBackupAlbums).thenAnswer((_) async => [mainAlbum]);
-        when(mocks.localAlbum.getSecondAccountAlbums).thenAnswer((_) async => [mainAlbum, secondAlbum]);
-
-        await sut.hashAssets();
-
-        verify(() => mocks.localAlbum.repo.getAssetsToHash(mainAlbum.id)).called(1);
-        verify(() => mocks.localAlbum.repo.getAssetsToHash(secondAlbum.id)).called(1);
-      });
-
       test('processes assets when available', () async {
         final album = LocalAlbumFactory.create();
         final asset = LocalAssetFactory.create();

@@ -17,6 +17,7 @@ import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/models/auth/login_response.model.dart';
+import 'package:immich_mobile/providers/account.provider.dart';
 import 'package:immich_mobile/providers/auth.provider.dart';
 import 'package:immich_mobile/providers/background_sync.provider.dart';
 import 'package:immich_mobile/providers/feature_message.provider.dart';
@@ -217,6 +218,7 @@ class LoginForm extends HookConsumerWidget {
     Future<void> handleSyncFlow() async {
       final backgroundManager = ref.read(backgroundSyncProvider);
       final viewIntentHandler = ref.read(viewIntentHandlerProvider);
+      final otherAccountsBackup = ref.read(otherAccountsBackupProvider);
 
       await backgroundManager.syncLocal(full: true);
       await backgroundManager.syncRemote();
@@ -226,6 +228,7 @@ class LoginForm extends HookConsumerWidget {
       if (SettingsRepository.instance.appConfig.backup.syncAlbums) {
         await backgroundManager.syncLinkedAlbum();
       }
+      unawaited(otherAccountsBackup.start());
     }
 
     Future<void> getManageMediaPermission() async {

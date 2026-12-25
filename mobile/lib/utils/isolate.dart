@@ -7,6 +7,9 @@ import 'package:immich_mobile/data/store.dart';
 import 'package:immich_mobile/domain/services/log.service.dart';
 // ignore: library_prefixes
 import 'package:immich_mobile/entities/store.entity.dart' as dbStore;
+import 'package:immich_mobile/infrastructure/repositories/account_registry.repository.dart';
+import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
+import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/providers/infrastructure/cancel.provider.dart';
 import 'package:immich_mobile/utils/bootstrap.dart';
 import 'package:immich_mobile/wm_executor.dart';
@@ -23,12 +26,16 @@ class InvalidIsolateUsageException implements Exception {
 // !! Should be used only from the root isolate
 Cancelable<T?> runInIsolateGentle<T>({
   required Future<T> Function(ProviderContainer ref) computation,
+  List<Override> Function()? overrides,
+  int? slot,
   String? debugLabel,
 }) {
   final token = RootIsolateToken.instance;
   if (token == null) {
     throw const InvalidIsolateUsageException();
   }
+
+  final accountSlot = slot ?? AccountRegistryRepository.currentSlot;
 
   return workerManagerPatch.executeGentle((onCancel) async {
     BackgroundIsolateBinaryMessenger.ensureInitialized(token);
@@ -38,11 +45,13 @@ Cancelable<T?> runInIsolateGentle<T>({
     final (dataController, apiService) = await Bootstrap.initDomain(
       shouldBufferLogs: false,
       disableStoreWatching: true,
+      slot: accountSlot,
     );
     final ref = ProviderContainer(
       overrides: [
         cancellationProvider.overrideWithValue(onCancel),
         ...Store.overrideWith(dataController: dataController, apiService: apiService),
+        ...?overrides?.call(),
       ],
     );
 
@@ -54,6 +63,8 @@ Cancelable<T?> runInIsolateGentle<T>({
     } finally {
       ref.dispose();
       await dbStore.Store.dispose();
+      SettingsRepository.dispose();
+      NetworkRepository.useAppSession();
       await LogService.I.dispose();
       await dataController.close();
     }

@@ -13,7 +13,9 @@ import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart';
 import 'package:immich_mobile/generated/codegen_loader.g.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
+import 'package:immich_mobile/infrastructure/repositories/account_registry.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
+import 'package:immich_mobile/providers/account.provider.dart';
 import 'package:immich_mobile/providers/app_life_cycle.provider.dart';
 import 'package:immich_mobile/providers/auth.provider.dart';
 import 'package:immich_mobile/providers/background_sync.provider.dart';
@@ -139,7 +141,7 @@ class _BottomPanelState extends State<_BottomPanel> {
     }
 
     try {
-      await deleteSqliteDatabase(name: 'immich');
+      await deleteSqliteDatabase(name: AccountRegistryRepository.databaseName());
     } catch (_) {
       return;
     }
@@ -316,6 +318,7 @@ class SplashScreenPageState extends ConsumerState<SplashScreenPage> {
       final lifeCycle = ref.read(appStateProvider.notifier);
       final viewIntentHandler = ref.read(viewIntentHandlerProvider);
       final authNotifier = ref.read(authProvider.notifier);
+      final otherAccountsBackup = ref.read(otherAccountsBackupProvider);
 
       unawaited(
         authNotifier
@@ -366,6 +369,10 @@ class SplashScreenPageState extends ConsumerState<SplashScreenPage> {
                   }
                 } catch (e) {
                   log.severe('Failed establishing connection to the server: $e');
+                } finally {
+                  if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+                    unawaited(otherAccountsBackup.start());
+                  }
                 }
               },
               onError: (exception) {

@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/asset_metadata.model.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart' hide AssetVisibility;
-import 'package:immich_mobile/domain/models/second_account.model.dart';
 import 'package:immich_mobile/domain/services/asset.service.dart';
 import 'package:immich_mobile/extensions/network_capability_extensions.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart';
@@ -89,31 +88,6 @@ class ForegroundUploadService {
     bool useSequentialUpload = false,
   }) async {
     final candidates = await _backupRepository.getCandidates(userId);
-    await _uploadAll(candidates, cancelToken, callbacks: callbacks, useSequentialUpload: useSequentialUpload);
-  }
-
-  /// Upload [candidates] to the second account instead of the one signed in to the app
-  Future<void> uploadToSecondAccount(
-    SecondAccount account,
-    List<LocalAsset> candidates,
-    Completer<void> cancelToken, {
-    UploadCallbacks callbacks = const UploadCallbacks(),
-    bool useSequentialUpload = false,
-  }) => _uploadAll(
-    candidates,
-    cancelToken,
-    callbacks: callbacks,
-    useSequentialUpload: useSequentialUpload,
-    secondAccount: account,
-  );
-
-  Future<void> _uploadAll(
-    List<LocalAsset> candidates,
-    Completer<void> cancelToken, {
-    required UploadCallbacks callbacks,
-    required bool useSequentialUpload,
-    SecondAccount? secondAccount,
-  }) async {
     if (candidates.isEmpty) {
       return;
     }
@@ -123,13 +97,7 @@ class ForegroundUploadService {
     _logger.info('Network capabilities: $networkCapabilities, hasWifi/isUnmetered: $hasWifi');
 
     if (useSequentialUpload) {
-      await _uploadSequentially(
-        items: candidates,
-        cancelToken: cancelToken,
-        hasWifi: hasWifi,
-        callbacks: callbacks,
-        secondAccount: secondAccount,
-      );
+      await _uploadSequentially(items: candidates, cancelToken: cancelToken, hasWifi: hasWifi, callbacks: callbacks);
     } else {
       await _executeWithWorkerPool<LocalAsset>(
         items: candidates,
@@ -138,8 +106,7 @@ class ForegroundUploadService {
           final requireWifi = _shouldRequireWiFi(asset);
           return requireWifi && !hasWifi;
         },
-        processItem: (asset) =>
-            uploadSingleAsset(asset, cancelToken, callbacks: callbacks, secondAccount: secondAccount),
+        processItem: (asset) => uploadSingleAsset(asset, cancelToken, callbacks: callbacks),
       );
     }
   }
@@ -150,7 +117,6 @@ class ForegroundUploadService {
     required Completer<void> cancelToken,
     required bool hasWifi,
     required UploadCallbacks callbacks,
-    SecondAccount? secondAccount,
   }) async {
     await _storageRepository.clearCache();
     shouldAbortUpload = false;
@@ -166,7 +132,7 @@ class ForegroundUploadService {
         continue;
       }
 
-      await uploadSingleAsset(asset, cancelToken, callbacks: callbacks, secondAccount: secondAccount);
+      await uploadSingleAsset(asset, cancelToken, callbacks: callbacks);
     }
   }
 
@@ -279,7 +245,6 @@ class ForegroundUploadService {
     LocalAsset asset,
     Completer<void>? cancelToken, {
     required UploadCallbacks callbacks,
-    SecondAccount? secondAccount,
   }) async {
     final t = StaticTranslations.instance;
     final assetNotFoundOnDevice = CurrentPlatform.isAndroid
@@ -289,8 +254,7 @@ class ForegroundUploadService {
     File? livePhotoFile;
 
     try {
-      // The remote id refers to the main account's copy, which says nothing about the second account
-      final remoteId = secondAccount == null ? (await _assetService.getLocalAsset(asset.id))?.remoteId : null;
+      final remoteId = (await _assetService.getLocalAsset(asset.id))?.remoteId;
       if (remoteId != null) {
         await _handleUploadSuccess(asset, remoteId, callbacks);
         return;
@@ -385,7 +349,6 @@ class ForegroundUploadService {
               ? (bytes, totalBytes) => onProgress(asset.localId!, livePhotoTitle, bytes, totalBytes)
               : null,
           logContext: 'livePhotoVideo[${asset.localId}]',
-          headers: secondAccount?.requestHeaders,
         );
 
         if (livePhotoResult.isSuccess && livePhotoResult.remoteAssetId != null) {
@@ -423,13 +386,9 @@ class ForegroundUploadService {
             ? (bytes, totalBytes) => onProgress(asset.localId!, originalFileName, bytes, totalBytes)
             : null,
         logContext: 'asset[${asset.localId}]',
-        headers: secondAccount?.requestHeaders,
       );
 
-      if (result.isSuccess && result.remoteAssetId != null && secondAccount != null) {
-        // Stacking edits works on the main account's assets, so it does not apply here
-        callbacks.onSuccess?.call(asset.localId!, result.remoteAssetId!);
-      } else if (result.isSuccess && result.remoteAssetId != null) {
+      if (result.isSuccess && result.remoteAssetId != null) {
         await _handleUploadSuccess(asset, result.remoteAssetId!, callbacks);
       } else if (result.isCancelled) {
         shouldAbortUpload = true;

@@ -9,23 +9,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:immich_mobile/constants/constants.dart';
 import 'package:immich_mobile/data/data_controller.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
-import 'package:immich_mobile/domain/models/second_account.model.dart';
 import 'package:immich_mobile/domain/models/settings_key.dart';
 import 'package:immich_mobile/domain/services/background_worker.service.dart';
 import 'package:immich_mobile/domain/services/hash.service.dart';
 import 'package:immich_mobile/domain/services/local_sync.service.dart';
-import 'package:immich_mobile/domain/services/second_account.service.dart';
+import 'package:immich_mobile/domain/services/other_accounts_backup.service.dart';
 import 'package:immich_mobile/domain/services/sync_linked_album.service.dart';
 import 'package:immich_mobile/domain/services/sync_stream.service.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
-import 'package:immich_mobile/providers/backup/second_account.provider.dart';
+import 'package:immich_mobile/providers/account.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/sync.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/services/background_upload.service.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
 import 'package:mocktail/mocktail.dart';
 
-import '../../fixtures/asset.stub.dart';
 import '../../fixtures/user.stub.dart';
 import '../../service.mocks.dart';
 
@@ -39,7 +37,7 @@ class MockHashService extends Mock implements HashService {}
 
 class MockSyncLinkedAlbumService extends Mock implements SyncLinkedAlbumService {}
 
-class MockSecondAccountService extends Mock implements SecondAccountService {}
+class MockOtherAccountsBackupService extends Mock implements OtherAccountsBackupService {}
 
 void main() {
   late BackgroundWorkerBgService sut;
@@ -47,7 +45,7 @@ void main() {
   late MockBackgroundUploadService mockBackgroundUploadService;
   late MockForegroundUploadService mockForegroundUploadService;
   late MockSyncLinkedAlbumService mockSyncLinkedAlbumService;
-  late MockSecondAccountService mockSecondAccountService;
+  late MockOtherAccountsBackupService mockOtherAccountsBackupService;
   late int albumSteps;
   late Drift db;
 
@@ -76,7 +74,7 @@ void main() {
     mockBackgroundUploadService = MockBackgroundUploadService();
     mockForegroundUploadService = MockForegroundUploadService();
     mockSyncLinkedAlbumService = MockSyncLinkedAlbumService();
-    mockSecondAccountService = MockSecondAccountService();
+    mockOtherAccountsBackupService = MockOtherAccountsBackupService();
 
     when(() => mockLocalSyncService.sync()).thenAnswer((_) async {});
     when(() => mockHashService.hashAssets()).thenAnswer((_) async {});
@@ -85,7 +83,7 @@ void main() {
     when(() => mockBackgroundUploadService.getActiveTasks(kBackupGroup)).thenAnswer((_) async => []);
     when(() => mockBackgroundUploadService.uploadBackupCandidates(any())).thenAnswer((_) async {});
     when(() => mockBackgroundUploadService.resume()).thenAnswer((_) async {});
-    when(() => mockSecondAccountService.getBackup()).thenAnswer((_) async => null);
+    when(() => mockOtherAccountsBackupService.start()).thenAnswer((_) async => false);
     albumSteps = 0;
     when(
       () => mockSyncLinkedAlbumService.syncLinkedAlbums(any(), cancellation: any(named: 'cancellation')),
@@ -102,7 +100,7 @@ void main() {
         foregroundUploadServiceProvider.overrideWithValue(mockForegroundUploadService),
         backgroundUploadServiceProvider.overrideWithValue(mockBackgroundUploadService),
         syncLinkedAlbumServiceProvider.overrideWithValue(mockSyncLinkedAlbumService),
-        secondAccountServiceProvider.overrideWithValue(mockSecondAccountService),
+        otherAccountsBackupProvider.overrideWithValue(mockOtherAccountsBackupService),
       ],
     );
   });
@@ -125,6 +123,38 @@ void main() {
         ),
       ).thenAnswer((invocation) => uploads(invocation.namedArguments[#callbacks] as UploadCallbacks));
     }
+
+    test('backs up the other accounts when this one cannot sync', () async {
+      when(() => mockRemoteSyncService.sync()).thenThrow(Exception('session expired'));
+
+      expect(await sut.onAndroidUpload(20), isTrue);
+
+      verify(() => mockOtherAccountsBackupService.start()).called(1);
+      verifyNever(
+        () => mockForegroundUploadService.uploadCandidates(
+          any(),
+          any(),
+          callbacks: any(named: 'callbacks'),
+          useSequentialUpload: any(named: 'useSequentialUpload'),
+        ),
+      );
+    });
+
+    test('backs up the other accounts when backup is off for this one', () async {
+      await SettingsRepository.instance.write(SettingsKey.backupEnabled, false);
+      addTearDown(() => SettingsRepository.instance.write(SettingsKey.backupEnabled, true));
+
+      expect(await sut.onAndroidUpload(20), isFalse);
+
+      verify(() => mockOtherAccountsBackupService.start()).called(1);
+    });
+
+    test('is retried when only another account failed', () async {
+      stubUploads((_) async {});
+      when(() => mockOtherAccountsBackupService.start()).thenAnswer((_) async => true);
+
+      expect(await sut.onAndroidUpload(20), isTrue);
+    });
 
     test('syncs again and adds the uploads to their albums when the run ends', () async {
       stubUploads((callbacks) async => callbacks.onSuccess?.call('local-1', 'remote-1'));
@@ -181,48 +211,6 @@ void main() {
         albumStep.complete();
         async.flushMicrotasks();
         expect(albumSteps, 2);
-      });
-    });
-
-    group('second account', () {
-      const account = SecondAccount(userId: 'user-2', email: 'two@immich.app', name: 'Two', accessToken: 'token-2');
-      final backup = (account: account, candidates: [LocalAssetStub.image1], total: 1, remainder: 1);
-
-      void stubSecondUploads(Future<void> Function(UploadCallbacks callbacks) uploads) {
-        when(
-          () => mockForegroundUploadService.uploadToSecondAccount(
-            account,
-            backup.candidates,
-            any(),
-            callbacks: any(named: 'callbacks'),
-            useSequentialUpload: true,
-          ),
-        ).thenAnswer((invocation) => uploads(invocation.namedArguments[#callbacks] as UploadCallbacks));
-      }
-
-      test('is backed up after the main account', () async {
-        final order = <String>[];
-        stubUploads((_) async => order.add('main'));
-        when(() => mockSecondAccountService.getBackup()).thenAnswer((_) async => backup);
-        stubSecondUploads((_) async => order.add('second'));
-
-        expect(await sut.onAndroidUpload(20), isFalse);
-        expect(order, ['main', 'second']);
-      });
-
-      test('asks for a retry when an upload fails', () async {
-        stubUploads((_) async {});
-        when(() => mockSecondAccountService.getBackup()).thenAnswer((_) async => backup);
-        stubSecondUploads((callbacks) async => callbacks.onError?.call('local-1', 'offline'));
-
-        expect(await sut.onAndroidUpload(20), isTrue);
-      });
-
-      test('asks for a retry when the server cannot be reached', () async {
-        stubUploads((_) async {});
-        when(() => mockSecondAccountService.getBackup()).thenThrow(Exception('offline'));
-
-        expect(await sut.onAndroidUpload(20), isTrue);
       });
     });
 

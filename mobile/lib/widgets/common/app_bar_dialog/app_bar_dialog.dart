@@ -4,10 +4,13 @@ import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart' hide Store;
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/domain/models/account_registry.model.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/extensions/platform_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/models/server_info/server_disk_info.model.dart';
 import 'package:immich_mobile/pages/common/settings.page.dart';
+import 'package:immich_mobile/providers/account.provider.dart';
 import 'package:immich_mobile/providers/auth.provider.dart';
 import 'package:immich_mobile/providers/backup/backup_server.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/readonly_mode.provider.dart';
@@ -36,6 +39,8 @@ class ImmichAppBarDialog extends HookConsumerWidget {
     final user = ref.watch(currentUserProvider);
     final isLoggingOut = useState(false);
     final isReadonlyModeEnabled = ref.watch(readonlyModeProvider);
+
+    final accountRegistry = ref.watch(accountRegistryProvider).valueOrNull;
 
     useEffect(() {
       unawaited(ref.read(backupServerProvider.notifier).updateDiskInfo());
@@ -148,6 +153,23 @@ class ImmichAppBarDialog extends HookConsumerWidget {
             ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
             : null,
       );
+    }
+
+    List<Widget> buildAccountButtons() {
+      final accountService = ref.read(accountServiceProvider);
+      return [
+        for (final account in accountRegistry?.otherAccounts ?? const <DeviceAccount>[])
+          buildActionButton(
+            Icons.switch_account_outlined,
+            context.t.account_switch_to(email: account.email),
+            () => unawaited(accountService.switchTo(account.slot)),
+          ),
+        buildActionButton(
+          Icons.person_add_alt_outlined,
+          context.t.account_add,
+          () => unawaited(accountService.addAccount()),
+        ),
+      ];
     }
 
     Widget buildStorageInformation() {
@@ -309,6 +331,7 @@ class ImmichAppBarDialog extends HookConsumerWidget {
                   ),
                 ),
                 if (isReadonlyModeEnabled) buildReadonlyMessage(),
+                if (CurrentPlatform.isAndroid) ...buildAccountButtons(),
                 buildAppLogButton(),
                 buildFreeUpSpaceButton(),
                 buildSettingButton(),

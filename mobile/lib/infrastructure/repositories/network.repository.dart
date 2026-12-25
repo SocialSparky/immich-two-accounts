@@ -11,6 +11,7 @@ import 'package:web_socket/web_socket.dart';
 class NetworkRepository {
   static http.Client? _client;
   static Pointer<Void>? _clientPointer;
+  static Map<String, String>? _separateSessionHeaders;
 
   static Future<void> init() async {
     final clientPointer = Pointer<Void>.fromAddress(await networkApi.getClientPointer());
@@ -57,8 +58,32 @@ class NetworkRepository {
   /// On Android: Uses SharedHttpClientManager's OkHttpClient.
   ///
   /// Must call [init] before using this method.
-  static http.Client get client => _client!;
+  static http.Client get client => switch (_separateSessionHeaders) {
+    null => _client!,
+    final headers => SeparateSessionClient(_client!, headers),
+  };
+
+  /// Makes this isolate send its requests as the owner of [accessToken] instead of the account open in the app.
+  ///
+  /// The native client keeps such requests away from the shared cookies, see `SeparateSessionInterceptor.kt`.
+  static void useSeparateSession(String accessToken) =>
+      _separateSessionHeaders = {'x-immich-app-separate-session': '1', 'x-immich-user-token': accessToken};
+
+  static void useAppSession() => _separateSessionHeaders = null;
 
   @visibleForTesting
   static set client(http.Client client) => _client = client;
+}
+
+class SeparateSessionClient extends http.BaseClient {
+  final http.Client _inner;
+  final Map<String, String> _headers;
+
+  SeparateSessionClient(this._inner, this._headers);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    request.headers.addAll(_headers);
+    return _inner.send(request);
+  }
 }

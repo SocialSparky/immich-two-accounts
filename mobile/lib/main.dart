@@ -15,11 +15,15 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/constants.dart';
 import 'package:immich_mobile/constants/locales.dart';
 import 'package:immich_mobile/data/store.dart';
+import 'package:immich_mobile/domain/services/account.service.dart';
 import 'package:immich_mobile/domain/services/background_worker.service.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/extensions/platform_extensions.dart';
 import 'package:immich_mobile/generated/codegen_loader.g.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
+import 'package:immich_mobile/infrastructure/repositories/account_registry.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
+import 'package:immich_mobile/pages/common/account_picker.page.dart';
 import 'package:immich_mobile/pages/common/splash_screen.page.dart';
 import 'package:immich_mobile/platform/background_worker_api.g.dart';
 import 'package:immich_mobile/platform/background_worker_lock_api.g.dart';
@@ -61,9 +65,15 @@ void main() async {
     MapLibreMap.useHybridComposition = true;
 
     ImmichWidgetsBinding();
-    unawaited(BackgroundWorkerLockService(BackgroundWorkerLockApi()).lock());
     await EasyLocalization.ensureInitialized();
+    final backgroundWorkerLock = BackgroundWorkerLockService(BackgroundWorkerLockApi());
+    if (!await _chooseAccount(backgroundWorkerLock)) {
+      return;
+    }
+
+    unawaited(backgroundWorkerLock.lock());
     final (dataController, apiService) = await Bootstrap.initDomain();
+    await const AccountService().prepareSession(NativeSyncApi());
     await initApp();
     // Warm-up isolate pool for worker manager
     await workerManagerPatch.init(dynamicSpawning: true, isolatesCount: max(Platform.numberOfProcessors - 1, 5));
@@ -79,6 +89,29 @@ void main() async {
     Logger('main').severe('Failed to start', error, stack);
     runApp(BootstrapErrorWidget(error: error.toString(), stack: stack.toString()));
   }
+}
+
+/// Asks which account to open if there are several. Returns false if the app starts again with another account.
+Future<bool> _chooseAccount(BackgroundWorkerLockService backgroundWorkerLock) async {
+  final registry = await AccountRegistryRepository.load();
+  if (registry.skipPicker) {
+    await AccountRegistryRepository.update((registry) => registry.askAgain());
+  }
+  if (!CurrentPlatform.isAndroid || !registry.needsChoice) {
+    return true;
+  }
+
+  // The databases are not open yet, so the background backup can go on until an account is chosen
+  await backgroundWorkerLock.unlock();
+  final choice = Completer<int>();
+  runApp(AccountPickerApp(registry: registry, onSelected: choice.complete));
+  final slot = await choice.future;
+  if (slot == registry.activeSlot) {
+    return true;
+  }
+
+  await const AccountService().switchTo(slot, keepIntent: true);
+  return false;
 }
 
 Future<void> initApp() async {

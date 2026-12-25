@@ -6,6 +6,7 @@ import 'package:immich_mobile/domain/services/log.service.dart';
 import 'package:immich_mobile/domain/services/store.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
+import 'package:immich_mobile/infrastructure/repositories/account_registry.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/log.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
@@ -49,11 +50,15 @@ abstract final class Bootstrap {
   /// Initalize the base data system. Sets up primary/logging DBs, the [ApiService], and the settings store
   ///
   /// `disableStoreWatching` prevents continually updating the setting store's cache on change
+  ///
+  /// `slot` opens another account than the one that is open in the app, without touching the session of the latter
   static Future<(DataController, ApiService)> initDomain({
     bool shouldBufferLogs = true,
     bool disableStoreWatching = false,
+    int? slot,
   }) async {
     await NetworkRepository.init();
+    await AccountRegistryRepository.open(slot);
 
     final apiService = ApiService();
     final (dataController, loggerDatabaseWasRecreated) = await DataController.init(
@@ -62,6 +67,10 @@ abstract final class Bootstrap {
     );
 
     final settingsRepo = await SettingsRepository.ensureInitialized(dataController.db);
+
+    if (slot != null && slot != (await AccountRegistryRepository.load()).activeSlot) {
+      NetworkRepository.useSeparateSession(Store.tryGet(StoreKey.accessToken) ?? '');
+    }
 
     // TODO(rewrite): This is bad DB coupling and should be removed
     final endpoint = Store.tryGet(StoreKey.serverEndpoint);

@@ -7,6 +7,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/constants.dart';
 import 'package:immich_mobile/data/data_controller.dart';
 import 'package:immich_mobile/data/store.dart';
+import 'package:immich_mobile/domain/services/account.service.dart';
 import 'package:immich_mobile/domain/services/hash.service.dart';
 import 'package:immich_mobile/domain/services/local_sync.service.dart';
 import 'package:immich_mobile/domain/services/log.service.dart';
@@ -18,8 +19,9 @@ import 'package:immich_mobile/extensions/platform_extensions.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/platform/background_worker_api.g.dart';
 import 'package:immich_mobile/platform/background_worker_lock_api.g.dart';
+import 'package:immich_mobile/platform/native_sync_api.g.dart';
+import 'package:immich_mobile/providers/account.provider.dart';
 import 'package:immich_mobile/providers/backup/backup.provider.dart';
-import 'package:immich_mobile/providers/backup/second_account.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/cancel.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/platform.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/sync.provider.dart';
@@ -195,12 +197,25 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
     );
     final sw = Stopwatch()..start();
     try {
-      if (!await _syncAssets(hashTimeout: hashTimeout)) {
-        _logger.warning("Remote sync did not complete successfully, skipping backup");
+      // A failure here, e.g. an expired session, only concerns this account
+      final isSynced = await _syncAssets(hashTimeout: hashTimeout).catchError((Object error, StackTrace stack) {
+        _logger.severe("Failed to sync before the backup", error, stack);
+        return false;
+      });
+      if (_isCleanedUp) {
         return true;
       }
 
-      final backupFuture = _handleBackup(remoteSync: Future.value(true));
+      Future<bool> backup() async {
+        if (!isSynced) {
+          _logger.warning("Remote sync did not complete successfully, skipping backup");
+          return true;
+        }
+        return _handleBackup(remoteSync: Future.value(true));
+      }
+
+      // Side by side, so that a large backup of one account does not keep the others waiting
+      final backupFuture = Future.wait([backup(), _backupOtherAccounts()]);
       Timer? cancelTimer;
       if (backupTimeout != null) {
         cancelTimer = Timer(backupTimeout, () {
@@ -211,7 +226,7 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
         });
       }
       try {
-        return await backupFuture;
+        return (await backupFuture).contains(true);
       } finally {
         cancelTimer?.cancel();
       }
@@ -223,6 +238,15 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
       _logger.info("$debugLabel completed in ${sw.elapsed.inSeconds}s");
       await _cleanup();
     }
+  }
+
+  Future<bool> _backupOtherAccounts() async {
+    final service = _ref?.read(otherAccountsBackupProvider);
+    if (service == null) {
+      return false;
+    }
+    unawaited(_cancellationToken.future.then((_) => service.stop()));
+    return service.start();
   }
 
   @override
@@ -324,41 +348,10 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
       await albumSync;
       _logger.info("Background backup finished, $failed uploads failed");
       await _syncLinkedAlbums(currentUser.id);
-      failed += await _backupSecondAccount();
       // Retry when at least one upload failed
       return failed > 0;
     }, (error, stack) => dPrint(() => "Error in backup zone $error, $stack"));
     return needsRetry ?? true;
-  }
-
-  /// Returns the number of failed uploads
-  Future<int> _backupSecondAccount() async {
-    var failed = 0;
-    try {
-      if (_cancellationToken.isCompleted) {
-        return 0;
-      }
-
-      final backup = await _ref?.read(secondAccountServiceProvider).getBackup();
-      if (backup == null || _cancellationToken.isCompleted) {
-        return 0;
-      }
-
-      await _ref
-          ?.read(foregroundUploadServiceProvider)
-          .uploadToSecondAccount(
-            backup.account,
-            backup.candidates,
-            _cancellationToken,
-            callbacks: UploadCallbacks(onError: (_, _) => failed += 1),
-            useSequentialUpload: true,
-          );
-      _logger.info("Second account backup finished, $failed uploads failed");
-    } catch (error, stack) {
-      _logger.warning("Failed to back up to the second account", error, stack);
-      failed += 1;
-    }
-    return failed;
   }
 
   Future<void> _syncLinkedAlbums(String userId) async {
@@ -425,5 +418,6 @@ Future<void> backgroundSyncNativeEntrypoint() async {
   DartPluginRegistrant.ensureInitialized();
 
   final (dataController, apiService) = await Bootstrap.initDomain(shouldBufferLogs: false, disableStoreWatching: true);
+  await const AccountService().prepareSession(NativeSyncApi());
   await BackgroundWorkerBgService(dataController: dataController, apiService: apiService).init();
 }
