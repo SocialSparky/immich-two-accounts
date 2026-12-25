@@ -6,7 +6,9 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/constants.dart';
 import 'package:immich_mobile/domain/models/album/local_album.model.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/domain/services/second_account.service.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart';
+import 'package:immich_mobile/providers/backup/second_account.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/services/background_upload.service.dart';
@@ -44,6 +46,9 @@ abstract class BackupState with _$BackupState {
     @Default(BackupError.none) BackupError error,
     required Map<String, UploadStatus> uploadItems,
     @Default({}) Map<String, double> iCloudDownloadProgress,
+    // Null until the server was asked what the second account is missing
+    int? secondAccountTotal,
+    int? secondAccountRemainder,
   }) = _BackupState;
 
   int get errorCount => uploadItems.values.where((item) => item.isFailed == true).length;
@@ -54,26 +59,32 @@ final backupProvider = StateNotifierProvider<BackupNotifier, BackupState>((ref) 
     ref.watch(foregroundUploadServiceProvider),
     ref.watch(backgroundUploadServiceProvider),
     UploadSpeedManager(),
+    secondAccountService: ref.watch(secondAccountServiceProvider),
   );
 });
 
 class BackupNotifier extends StateNotifier<BackupState> {
-  BackupNotifier(this._foregroundUploadService, this._backgroundUploadService, this._uploadSpeedManager)
-    : super(
-        const BackupState(
-          totalCount: 0,
-          backupCount: 0,
-          remainderCount: 0,
-          processingCount: 0,
-          isSyncing: false,
-          uploadItems: {},
-          error: BackupError.none,
-        ),
-      );
+  BackupNotifier(
+    this._foregroundUploadService,
+    this._backgroundUploadService,
+    this._uploadSpeedManager, {
+    this._secondAccountService,
+  }) : super(
+         const BackupState(
+           totalCount: 0,
+           backupCount: 0,
+           remainderCount: 0,
+           processingCount: 0,
+           isSyncing: false,
+           uploadItems: {},
+           error: BackupError.none,
+         ),
+       );
 
   final ForegroundUploadService _foregroundUploadService;
   final BackgroundUploadService _backgroundUploadService;
   final UploadSpeedManager _uploadSpeedManager;
+  final SecondAccountService? _secondAccountService;
   Completer<void>? _cancelToken;
 
   final _logger = Logger("BackupNotifier");
@@ -144,12 +155,50 @@ class BackupNotifier extends StateNotifier<BackupState> {
     // otherwise a resume counts duplicate successes against the old baseline (#26215).
     await getBackupStatus(userId);
 
-    return _foregroundUploadService.uploadCandidates(
+    await _foregroundUploadService.uploadCandidates(
       userId,
       cancelToken,
       callbacks: UploadCallbacks(
         onProgress: _handleForegroundBackupProgress,
         onSuccess: _handleForegroundBackupSuccess,
+        onError: _handleForegroundBackupError,
+        onICloudProgress: _handleICloudProgress,
+      ),
+    );
+
+    await _backupSecondAccount(cancelToken);
+  }
+
+  /// Asks the server what the second account is still missing and updates the counts
+  Future<SecondAccountBackup?> getSecondAccountStatus() async {
+    try {
+      final backup = await _secondAccountService?.getBackup();
+      if (mounted) {
+        state = state.copyWith(secondAccountTotal: backup?.total, secondAccountRemainder: backup?.remainder);
+      }
+      return backup;
+    } catch (error, stack) {
+      _logger.warning("Failed to check the backup of the second account", error, stack);
+      return null;
+    }
+  }
+
+  Future<void> _backupSecondAccount(Completer<void> cancelToken) async {
+    if (cancelToken.isCompleted) {
+      return;
+    }
+    final backup = await getSecondAccountStatus();
+    if (backup == null || cancelToken.isCompleted) {
+      return;
+    }
+
+    await _foregroundUploadService.uploadToSecondAccount(
+      backup.account,
+      backup.candidates,
+      cancelToken,
+      callbacks: UploadCallbacks(
+        onProgress: _handleForegroundBackupProgress,
+        onSuccess: _handleSecondAccountSuccess,
         onError: _handleForegroundBackupError,
         onICloudProgress: _handleICloudProgress,
       ),
@@ -220,6 +269,20 @@ class BackupNotifier extends StateNotifier<BackupState> {
       return;
     }
     state = state.copyWith(backupCount: state.backupCount + 1, remainderCount: state.remainderCount - 1);
+    _finishUploadItem(localAssetId);
+  }
+
+  void _handleSecondAccountSuccess(String localAssetId, String remoteAssetId) {
+    if (!mounted) {
+      _logger.warning("Skip _handleSecondAccountSuccess: notifier disposed");
+      return;
+    }
+    final remainder = state.secondAccountRemainder;
+    state = state.copyWith(secondAccountRemainder: remainder == null ? null : remainder - 1);
+    _finishUploadItem(localAssetId);
+  }
+
+  void _finishUploadItem(String localAssetId) {
     _uploadSpeedManager.removeTask(localAssetId);
 
     Future.delayed(const Duration(milliseconds: 1000), () {

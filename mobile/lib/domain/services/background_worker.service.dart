@@ -19,6 +19,7 @@ import 'package:immich_mobile/infrastructure/repositories/settings.repository.da
 import 'package:immich_mobile/platform/background_worker_api.g.dart';
 import 'package:immich_mobile/platform/background_worker_lock_api.g.dart';
 import 'package:immich_mobile/providers/backup/backup.provider.dart';
+import 'package:immich_mobile/providers/backup/second_account.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/cancel.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/platform.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/sync.provider.dart';
@@ -323,10 +324,41 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
       await albumSync;
       _logger.info("Background backup finished, $failed uploads failed");
       await _syncLinkedAlbums(currentUser.id);
+      failed += await _backupSecondAccount();
       // Retry when at least one upload failed
       return failed > 0;
     }, (error, stack) => dPrint(() => "Error in backup zone $error, $stack"));
     return needsRetry ?? true;
+  }
+
+  /// Returns the number of failed uploads
+  Future<int> _backupSecondAccount() async {
+    var failed = 0;
+    try {
+      if (_cancellationToken.isCompleted) {
+        return 0;
+      }
+
+      final backup = await _ref?.read(secondAccountServiceProvider).getBackup();
+      if (backup == null || _cancellationToken.isCompleted) {
+        return 0;
+      }
+
+      await _ref
+          ?.read(foregroundUploadServiceProvider)
+          .uploadToSecondAccount(
+            backup.account,
+            backup.candidates,
+            _cancellationToken,
+            callbacks: UploadCallbacks(onError: (_, _) => failed += 1),
+            useSequentialUpload: true,
+          );
+      _logger.info("Second account backup finished, $failed uploads failed");
+    } catch (error, stack) {
+      _logger.warning("Failed to back up to the second account", error, stack);
+      failed += 1;
+    }
+    return failed;
   }
 
   Future<void> _syncLinkedAlbums(String userId) async {

@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
+import 'package:immich_mobile/domain/models/second_account.model.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/services/store.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
@@ -130,6 +131,48 @@ void main() {
       expect(captured[0].containsKey('livePhotoVideoId'), isFalse);
       expect(captured[1].containsKey('visibility'), isFalse);
       expect(captured[1]['livePhotoVideoId'], equals('remote-1'));
+    });
+
+    test('uploads to the second account even when the main account has the asset', () async {
+      const account = SecondAccount(userId: 'user-2', email: 'two@immich.app', name: 'Two', accessToken: 'token-2');
+      final asset = LocalAssetStub.image1;
+      final mockEntity = MockAssetEntity();
+      final headers = <Map<String, String>?>[];
+      final uploaded = <String>[];
+
+      when(
+        () => mockAssetService.getLocalAsset(asset.id),
+      ).thenAnswer((_) async => asset.copyWith(remoteId: 'main-account-copy'));
+      when(() => mockEntity.isLivePhoto).thenReturn(false);
+      when(() => mockStorageRepository.getAssetEntityForAsset(asset)).thenAnswer((_) async => mockEntity);
+      when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
+      when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => File('/path/to/photo.jpg'));
+      when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => 'photo.jpg');
+      when(
+        () => mockUploadRepository.uploadFile(
+          file: any(named: 'file'),
+          originalFileName: any(named: 'originalFileName'),
+          fields: any(named: 'fields'),
+          cancelToken: any(named: 'cancelToken'),
+          onProgress: any(named: 'onProgress'),
+          logContext: any(named: 'logContext'),
+          headers: any(named: 'headers'),
+        ),
+      ).thenAnswer((invocation) async {
+        headers.add(invocation.namedArguments[#headers] as Map<String, String>?);
+        return UploadResult.success(remoteAssetId: 'second-account-copy');
+      });
+
+      await sut.uploadSingleAsset(
+        asset,
+        null,
+        callbacks: UploadCallbacks(onSuccess: (_, remoteId) => uploaded.add(remoteId)),
+        secondAccount: account,
+      );
+
+      expect(uploaded, ['second-account-copy']);
+      expect(headers, [account.requestHeaders]);
+      verifyNever(() => mockAssetService.stackEditedUpload(any(), any(), any()));
     });
 
     test('should not set visibility for a regular photo', () async {

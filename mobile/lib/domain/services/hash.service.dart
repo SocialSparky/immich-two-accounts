@@ -47,7 +47,10 @@ class HashService {
       // Sorted by backupSelection followed by isCloud
       final localAlbums = await _localAlbumRepository.getBackupAlbums();
 
-      for (final album in localAlbums) {
+      final backupAlbumIds = localAlbums.map((e) => e.id).toSet();
+      final secondAccountAlbums = await _localAlbumRepository.getSecondAccountAlbums();
+
+      for (final album in [...localAlbums, ...secondAccountAlbums.where((a) => !backupAlbumIds.contains(a.id))]) {
         if (isCancelled) {
           _log.warning("Hashing cancelled. Stopped processing albums.");
           break;
@@ -59,7 +62,6 @@ class HashService {
         }
       }
       if (CurrentPlatform.isAndroid && localAlbums.isNotEmpty) {
-        final backupAlbumIds = localAlbums.map((e) => e.id);
         final trashedToHash = await _trashedLocalAssetRepository.getAssetsToHash(backupAlbumIds);
         if (trashedToHash.isNotEmpty) {
           final pseudoAlbum = LocalAlbum(id: '-pseudoAlbum', name: 'Trash', updatedAt: DateTime.now());

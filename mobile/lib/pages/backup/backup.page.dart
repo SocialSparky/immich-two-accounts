@@ -14,6 +14,7 @@ import 'package:immich_mobile/presentation/widgets/backup/backup_toggle_button.w
 import 'package:immich_mobile/providers/background_sync.provider.dart';
 import 'package:immich_mobile/providers/backup/backup.provider.dart';
 import 'package:immich_mobile/providers/backup/backup_album.provider.dart';
+import 'package:immich_mobile/providers/backup/second_account.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 import 'package:immich_mobile/providers/permission.provider.dart';
 import 'package:immich_mobile/providers/sync_status.provider.dart';
@@ -53,6 +54,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       final syncManager = ref.read(backgroundSyncProvider);
 
       await backupNotifier.getBackupStatus(currentUser.id);
+      unawaited(backupNotifier.getSecondAccountStatus());
 
       backupNotifier.updateSyncing(true);
       syncSuccess = await syncManager.syncRemote();
@@ -76,6 +78,8 @@ class _BackupPageState extends ConsumerState<BackupPage> {
         .watch(backupAlbumProvider)
         .where((album) => album.backupSelection == BackupSelection.selected)
         .toList();
+
+    final hasSecondAccountAlbums = ref.watch(secondAccountProvider).valueOrNull?.albumIds.isNotEmpty ?? false;
 
     final error = ref.watch(backupProvider.select((p) => p.error));
 
@@ -132,10 +136,9 @@ class _BackupPageState extends ConsumerState<BackupPage> {
               children: [
                 const SizedBox(height: 8),
                 const _BackupAlbumSelectionCard(),
-                if (selectedAlbum.isNotEmpty) ...[
-                  const _TotalCard(),
-                  const _BackupCard(),
-                  const _RemainderCard(),
+                if (CurrentPlatform.isAndroid) const _SecondAccountCard(),
+                if (selectedAlbum.isNotEmpty) ...[const _TotalCard(), const _BackupCard(), const _RemainderCard()],
+                if (selectedAlbum.isNotEmpty || hasSecondAccountAlbums) ...[
                   const Divider(),
                   BackupToggleButton(
                     onStart: () async => await startBackup(),
@@ -407,6 +410,57 @@ class _BackupAlbumSelectionCard extends ConsumerWidget {
             }
             unawaited(ref.read(backupProvider.notifier).getBackupStatus(currentUser.id));
           },
+          child: Text(context.t.select, style: const TextStyle(fontWeight: FontWeight.bold)),
+        ),
+      ),
+    );
+  }
+}
+
+class _SecondAccountCard extends ConsumerWidget {
+  const _SecondAccountCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final account = ref.watch(secondAccountProvider).valueOrNull;
+    final total = ref.watch(backupProvider.select((p) => p.secondAccountTotal));
+    final remainder = ref.watch(backupProvider.select((p) => p.secondAccountRemainder));
+
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.all(Radius.circular(20)),
+        side: BorderSide(color: context.colorScheme.outlineVariant, width: 1),
+      ),
+      elevation: 0,
+      borderOnForeground: false,
+      child: ListTile(
+        minVerticalPadding: 18,
+        title: Text(context.t.second_account, style: context.textTheme.titleMedium),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 8.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              Text(
+                account?.email ?? context.t.second_account_none,
+                style: context.textTheme.labelLarge?.copyWith(color: context.primaryColor),
+              ),
+              if (account != null && account.needsLogin)
+                Text(
+                  context.t.second_account_session_expired,
+                  style: context.textTheme.bodyMedium?.copyWith(color: context.colorScheme.error),
+                )
+              else if (account != null && total != null && remainder != null)
+                Text(
+                  context.t.second_account_status(remainder: remainder, total: total),
+                  style: context.textTheme.bodyMedium?.copyWith(color: context.colorScheme.onSurfaceSecondary),
+                ),
+            ],
+          ),
+        ),
+        trailing: ElevatedButton(
+          onPressed: () => unawaited(context.pushRoute(const SecondAccountBackupRoute())),
           child: Text(context.t.select, style: const TextStyle(fontWeight: FontWeight.bold)),
         ),
       ),

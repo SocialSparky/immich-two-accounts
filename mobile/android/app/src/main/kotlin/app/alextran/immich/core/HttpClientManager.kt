@@ -388,6 +388,7 @@ object HttpClientManager {
           response
         }
       }
+      .addNetworkInterceptor(SeparateSessionInterceptor(AuthCookie.names))
       .sslSocketFactory(sslContext.socketFactory, trustManager)
       .build()
   }
