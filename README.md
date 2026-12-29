@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **Unofficial copy of Immich 4.0.1.** Not made or supported by the Immich project.
+> It adds an account switcher to the Android app, with separate backup folders for each account.
+> The changes were written by AI (Claude) in December 2026 and are lightly tested. Use at your own risk.
+
 <p align="center"> 
   <br/>
   <a href="https://opensource.org/license/agpl-v3"><img src="https://img.shields.io/badge/License-AGPL_v3-blue.svg?color=3F51B5&style=for-the-badge&label=License&logoColor=000000&labelColor=ececec" alt="License: AGPLv3"></a>
